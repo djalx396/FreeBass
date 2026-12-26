@@ -160,7 +160,7 @@ void FreeBassEditor::paint (Graphics& g)
     g.setFont (uiFont (20.f, true)); g.setColour (ui::text);
     g.drawText ("FreeBass", top, Justification::centredLeft);
     g.setFont (uiFont (11.f)); g.setColour (ui::dim);
-    g.drawText ("THE ECOSYSTEM  |  v0.1  |  model v0", top, Justification::centredRight);
+    g.drawText ("THE ECOSYSTEM  |  v0.1.1  |  model v0", top, Justification::centredRight);
 
     for (auto r : { freqPanel, harmPanel, outPanel })
     {

@@ -1,9 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
-project(FreeBass VERSION 0.1.0)
+
+# macOS 10.15 Catalina and later (Intel). The Apple Silicon half always needs 11.0.
+# Must be set before project().
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS")
+
+project(FreeBass VERSION 0.1.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS")
 
 # JUCE: use ./JUCE if present, otherwise fetch it.
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")

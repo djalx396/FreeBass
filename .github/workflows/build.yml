@@ -1,17 +1,46 @@
 name: Build FreeBass
 
+# macOS only: universal VST3 + AU for macOS 10.15 Catalina and later
+# (Intel from 10.15, Apple Silicon from 11.0).
+
 on:
   push:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "tests/**"
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   macos:
-    runs-on: macos-latest
+    # Xcode 27 refuses macOS targets below 12; Xcode 26 (on the macos-26 image) still builds for 10.15.
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: "Configure (universal: Apple Silicon + Intel)"
-        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+      - name: Select Xcode 26
+        run: |
+          current="$(xcodebuild -version | head -1)"
+          echo "Default: $current"
+          if [[ "$current" == "Xcode 26."* ]]; then
+            echo "Keeping $current"
+          else
+            pick="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' | sort -V | tail -1)"
+            if [ -z "$pick" ]; then
+              echo "::error::No Xcode 26.x on this runner; macOS 10.15 can't be targeted with newer Xcode."
+              exit 1
+            fi
+            sudo xcode-select -s "$pick/Contents/Developer"
+          fi
+          xcodebuild -version
+
+      - name: "Configure (universal: Apple Silicon + Intel, macOS 10.15+)"
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
 
       - name: Build VST3 + AU
         run: cmake --build build --config Release --target FreeBass_VST3 FreeBass_AU -- -quiet
@@ -21,8 +50,24 @@ jobs:
           codesign --force --deep -s - "build/FreeBass_artefacts/Release/VST3/FreeBass.vst3"
           codesign --force --deep -s - "build/FreeBass_artefacts/Release/AU/FreeBass.component"
 
-      - name: Check architectures
-        run: lipo -info "build/FreeBass_artefacts/Release/VST3/FreeBass.vst3/Contents/MacOS/FreeBass"
+      - name: Check architectures and minimum macOS
+        run: |
+          set -euo pipefail
+          fail=0
+          for b in "build/FreeBass_artefacts/Release/VST3/FreeBass.vst3" "build/FreeBass_artefacts/Release/AU/FreeBass.component"; do
+            bin="$b/Contents/MacOS/FreeBass"
+            lipo -info "$bin"
+            plist="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$b/Contents/Info.plist" 2>/dev/null || echo none)"
+            echo "$b  Info.plist LSMinimumSystemVersion: $plist"
+            for arch in x86_64 arm64; do
+              minos="$(otool -arch "$arch" -l "$bin" | awk '/LC_BUILD_VERSION/{m=1} /LC_VERSION_MIN_MACOSX/{v=1} !done&&m&&$1=="minos"{print $2; done=1} !done&&v&&$1=="version"{print $2; done=1}')"
+              echo "  $arch minos: $minos"
+              if [ "$arch" = x86_64 ] && [ "$minos" != "10.15" ]; then echo "::error::$b x86_64 needs minos 10.15, got $minos"; fail=1; fi
+              if [ "$arch" = arm64 ] && [ "$minos" != "11.0" ]; then echo "::error::$b arm64 needs minos 11.0, got $minos"; fail=1; fi
+            done
+            if [ "$plist" != "10.15" ]; then echo "::error::$b Info.plist minimum is $plist, not 10.15"; fail=1; fi
+          done
+          exit $fail
 
       - name: Package
         run: |
@@ -33,5 +78,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeBass-macOS
+          name: FreeBass-v0.1.1-macOS-10.15
           path: FreeBass-macOS.zip
