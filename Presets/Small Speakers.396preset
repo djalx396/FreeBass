@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Preset396 plugin="FreeBass" format="1" name="Small Speakers" category="Renaissance">
+  <Param id="freq" value="90"/>
+  <Param id="intensity" value="6"/>
+  <Param id="gain" value="-3"/>
+  <Param id="orig" value="1"/>
+</Preset396>

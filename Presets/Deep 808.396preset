@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Preset396 plugin="FreeBass" format="1" name="Deep 808" category="Renaissance">
+  <Param id="freq" value="60"/>
+  <Param id="intensity" value="3"/>
+  <Param id="gain" value="-2"/>
+  <Param id="orig" value="0"/>
+</Preset396>

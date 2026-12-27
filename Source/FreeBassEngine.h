@@ -10,28 +10,31 @@ namespace freebass
 {
 static constexpr double kPi = 3.14159265358979323846;
 
-// ---- model v0 coefficients (see freebass_model_v0.json) ----------------------------------
+// ---- model coefficients (v0.2; v0 in docs/freebass_model_v0.json) --------------------------
 namespace model
 {
+    // model v0.2 (2026-12-27): refit on the old captures + Chris's 96 kHz music null test
+    // (held-out song +2...+4 dB closer to R Bass than v0). RENAISSANCE = this model, locked.
     // generator input
-    static constexpr double inLpRatio = 1.212;                 // Butterworth LP3 at 1.212 x Freq
-    // upward compressor (peak follower on |u|)
-    static constexpr double attackMs = 12.22, releaseMs = 12.5;
-    static constexpr double a1 = -0.611, a2 = -0.076, l0 = -1.73;   // log10 gain law, knee at l0
-    // fundamental branch: gain * HP2 * HP2 * HP1 * LP2
-    static constexpr double cGain = -11.740716568029987;
-    static constexpr double c1w = 0.8714678594024661,  c1q = 1.3703418038704849;
-    static constexpr double c2w = 0.41699516223981997, c2q = 1.551702012048711;
-    static constexpr double c3w = 27.574048086248276;
-    static constexpr double c4w = 7.178056242513452,   c4q = 0.2388569815256099;
+    static constexpr double inLpRatio = 1.181102202844985;      // Butterworth LP3 at this x Freq
+    // upward compressor: peak envelope, log10 gain law with a knee at l0
+    static constexpr double attackMs = 7.717193367729356, releaseMs = 13.585155752306742;
+    static constexpr double a1 = -0.6608956026647425, a2 = -0.08392913794465909, a3 = 0.008513687852219889;
+    static constexpr double l0 = -2.0632941690169866;
+    // fundamental branch: cGain * HP2 * HP2 * HP1 * LP2 (w = multiple of Freq)
+    static constexpr double cGain = -9.213162305703312;
+    static constexpr double c1w = 0.8830806889374011,  c1q = 1.344595310862261;
+    static constexpr double c2w = 0.4173271149242064, c2q = 1.5185424314399762;
+    static constexpr double c3w = 21.12840140760402;
+    static constexpr double c4w = 8.685918400512996,   c4q = 0.21410210227394935;
     // harmonic branch: v = k1 c^2 + k2 c|c| + k3 |c|^3 + k4 c^3, then HP2 * LP2 * LP2
-    static constexpr double k1 = 0.18538382325726338, k2 = 0.05678846189603427,
-                            k3 = -0.022254386508740228, k4 = 0.0016632875283814257;
-    static constexpr double n1w = 1.7267580205833082, n1q = 1.5303286712736714;
-    static constexpr double n2w = 1.0097222767964396, n2q = 2.6803022958660976;
-    static constexpr double n3w = 3.92923314798861,   n3q = 3.8362286667415924;
+    static constexpr double k1 = 0.18625754753950555, k2 = 0.055940404954903836,
+                            k3 = -0.021656589019026996, k4 = -0.0003984007404379696;
+    static constexpr double n1w = 1.8099981598584114, n1q = 1.5351932444977208;
+    static constexpr double n2w = 1.0093990255937018, n2q = 2.3701538193492144;
+    static constexpr double n3w = 3.548471838383779,   n3q = 3.94576813753786;
     // path limiter
-    static constexpr double limCeilDb = -3.0, limReleaseMs = 45.0;
+    static constexpr double limCeilDb = -3.0910400169401395, limReleaseMs = 46.98533372918297;
 }
 
 // ---- building blocks -----------------------------------------------------------------
@@ -114,8 +117,10 @@ public:
         env = 0; limG = 1;
     }
 
-    // In-place processing. ch = 1 or 2.
-    void process (float* const* io, int ch, int n, const Settings& s, Telemetry* t = nullptr)
+    // In-place processing. ch = 1 or 2. T = float (plain host buffers) or double (396 Core).
+    // grDb: optional, the path limiter's gain reduction per sample in dB (positive), for the Core's GR meters.
+    template <typename T>
+    void process (T* const* io, int ch, int n, const Settings& s, Telemetry* t = nullptr, float* grDb = nullptr)
     {
         ch = std::clamp (ch, 1, kMaxCh);
         const double targetF = std::clamp (s.freqHz, 20.0, 400.0);
@@ -146,6 +151,7 @@ public:
             const double p = curInt * generator (m);
             const double pl = limiter (p);
             harm = std::max (harm, (float) std::abs (pl));
+            if (grDb != nullptr) grDb[i] = limG < 1.0 ? (float) (-20.0 * std::log10 (std::max (limG, 1e-6))) : 0.f;
 
             for (int c = 0; c < ch; ++c)
             {
@@ -155,7 +161,7 @@ public:
                 if (s.origIn) y += lo;
                 y = (y + pl) * curOut;
                 if (y > 1.0) { y = 1.0; clip = true; } else if (y < -1.0) { y = -1.0; clip = true; }
-                io[c][i] = (float) y;
+                io[c][i] = (T) y;
                 outPk = std::max (outPk, (float) std::abs (y));
             }
         }
@@ -175,7 +181,7 @@ public:
         const double a = std::abs (u);
         env += (a > env ? aAtt : aRel) * (a - env);
         const double l = std::max (std::log10 (env + 1e-6), model::l0);
-        const double c = u * std::pow (10.0, model::a1 * l + model::a2 * l * l);
+        const double c = u * std::pow (10.0, model::a1 * l + model::a2 * l * l + model::a3 * l * l * l);
 
         // fundamental branch
         double yc = c2.hp (c1.hp (c));

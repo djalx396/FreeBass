@@ -4,11 +4,24 @@ using namespace juce;
 
 static Font uiFont (float h, bool bold = false) { return Font (FontOptions (h, bold ? Font::bold : Font::plain)); }
 
+core396::Palette ui::corePalette()
+{
+    core396::Palette p;
+    p.bg = ui::bg;                 p.bar = Colour (0xff1a1d22);   p.panel = ui::panel;     p.border = ui::edge;
+    p.segEdge = Colour (0xff3a3f48);
+    p.cream = ui::text;            p.label = Colour (0xffb4bac3); p.sub = Colour (0xff8a919c); p.dim = ui::dim;
+    p.off = Colour (0xff50565f);
+    p.accent = ui::accent;         p.onAccent = ui::bg;
+    p.knob = Colour (0xff262a31);  p.knobEdge = Colour (0xff3a3f48);
+    p.inBar = Colour (0xff8a919c); p.red = ui::clip;              p.green = ui::bass;      p.well = Colour (0xff101216);
+    return p;
+}
+
 //==============================================================================
 FreeBassLookAndFeel::FreeBassLookAndFeel()
 {
     setColour (Slider::textBoxTextColourId, ui::text);
-    setColour (Slider::textBoxOutlineColourId, Colours::transparentBlack);
+    setColour (Slider::textBoxOutlineColourId, ui::edge);
     setColour (Slider::textBoxBackgroundColourId, ui::bg);
     setColour (Label::textColourId, ui::text);
     setColour (TextButton::buttonColourId, ui::panel.brighter (0.05f));
@@ -36,8 +49,20 @@ void FreeBassLookAndFeel::drawRotarySlider (Graphics& g, int x, int y, int w, in
 }
 
 void FreeBassLookAndFeel::drawLinearSlider (Graphics& g, int x, int y, int w, int h, float pos, float, float,
-                                            Slider::SliderStyle, Slider& s)
+                                            Slider::SliderStyle style, Slider& s)
 {
+    if (style == Slider::LinearHorizontal)
+    {
+        // Frequency: a horizontal track, filled in the Freq colour up to the cap
+        const float cy = (float) y + (float) h * 0.5f;
+        g.setColour (ui::bg); g.fillRoundedRectangle ((float) x, cy - 3, (float) w, 6, 3);
+        g.setColour (ui::edge); g.drawRoundedRectangle ((float) x, cy - 3, (float) w, 6, 3, 1);
+        g.setColour (ui::accent); g.fillRoundedRectangle ((float) x, cy - 3, juce::jmax (0.f, pos - (float) x), 6, 3);
+        auto cap = Rectangle<float> (pos - 9, cy - 14, 18, 28);
+        g.setColour (ui::panel.brighter (0.25f)); g.fillRoundedRectangle (cap, 3);
+        g.setColour (ui::text); g.fillRect (pos - 0.75f, cap.getY() + 5, 1.5f, cap.getHeight() - 10);
+        return;
+    }
     const float cx = (float) x + (float) w * 0.5f;
     g.setColour (ui::bg); g.fillRoundedRectangle (cx - 3, (float) y, 6, (float) h, 3);
     g.setColour (ui::edge); g.drawRoundedRectangle (cx - 3, (float) y, 6, (float) h, 3, 1);
@@ -120,17 +145,19 @@ void Meter::paint (Graphics& g)
 }
 
 //==============================================================================
-FreeBassEditor::FreeBassEditor (FreeBassProcessor& p)
-    : AudioProcessorEditor (p), proc (p),
+FreeBassPanel::FreeBassPanel (FreeBassProcessor& p)
+    : proc (p), nameSpot (p), presetBar (p), ecoButton (p), power (p, core396::PowerLogo::Style::led (ui::bass)),
       freqAtt (p.apvts, ID::freq, freq), intensityAtt (p.apvts, ID::intensity, intensity), gainAtt (p.apvts, ID::gain, gain),
-      orig (*p.apvts.getParameter (ID::orig), { "OUT", "IN" }, ui::bass)
+      orig (*p.apvts.getParameter (ID::orig), { "OUT", "IN" }, ui::bass),
+      levels (p, false, false, 12), footer (p)
 {
     setLookAndFeel (&lnf);
 
-    freq.setSliderStyle (Slider::RotaryHorizontalVerticalDrag);
-    freq.setTextBoxStyle (Slider::TextBoxBelow, false, 80, 22);
+    freq.setSliderStyle (Slider::LinearHorizontal);
+    freq.setTextBoxStyle (Slider::TextBoxRight, false, 66, 22);
     freq.setTextValueSuffix (" Hz");
     freq.setDoubleClickReturnValue (true, 80.0);
+    freq.setTooltip ("Frequency: the crossover. Below it the original bass is replaced by the generated one; the harmonics are tuned to it");
     addAndMakeVisible (freq);
 
     for (auto* s : { &intensity, &gain })
@@ -141,40 +168,56 @@ FreeBassEditor::FreeBassEditor (FreeBassProcessor& p)
         s->setDoubleClickReturnValue (true, 0.0);
         addAndMakeVisible (*s);
     }
-    for (auto* s : { &freq, &intensity, &gain })
-        s->setColour (Slider::textBoxOutlineColourId, ui::edge);
-    addAndMakeVisible (orig);
-    addAndMakeVisible (harmMeter);
-    addAndMakeVisible (outMeter);
+    intensity.setTooltip ("Intensity: level of the generated bass. Its -3 dBFS limiter works harder above about +6 dB");
+    gain.setTooltip ("Gain: output level, before the 0 dBFS clip");
+    orig.setTooltip ("Original Bass: OUT = only the generated bass below Freq, IN = the original lows as well");
+    for (auto* c : std::initializer_list<Component*> { &orig, &harmMeter, &levels, &nameSpot, &presetBar, &ecoButton, &power, &footer })
+        addAndMakeVisible (c);
+    // harmonic profiles: RENAISSANCE (the R Bass match) now; WARM and HOT are being made
+    for (auto* b : { &modeRen, &modeWarm, &modeHot })
+    {
+        b->setColour (TextButton::buttonOnColourId, ui::bass);
+        b->setClickingTogglesState (false);
+        addAndMakeVisible (*b);
+    }
+    modeRen.setToggleState (true, dontSendNotification);
+    modeRen.setTooltip ("RENAISSANCE: the R Bass harmonics (model v0.2, locked)");
+    modeWarm.setTooltip ("WARM: transformer-style, thick and round. Coming in the next version");
+    modeHot.setTooltip ("HOT: Screamer-style growl with a mid push. Coming in the next version");
+    modeWarm.setEnabled (false);
+    modeHot.setEnabled (false);
+    nameSpot.linkLogo (power);
+    nameSpot.setTooltip ("FreeBass: credits, information and the block diagram");
 
-    setSize (560, 340);
+    setSize (kWidth, kHeight);
     startTimerHz (30);
 }
 
-FreeBassEditor::~FreeBassEditor() { setLookAndFeel (nullptr); }
+FreeBassPanel::~FreeBassPanel() { setLookAndFeel (nullptr); }
 
-void FreeBassEditor::paint (Graphics& g)
+void FreeBassPanel::paint (Graphics& g)
 {
     g.fillAll (ui::bg);
-    auto top = getLocalBounds().removeFromTop (40).reduced (16, 0);
+    // header: the name (click: credits), the Ecosystem line
     g.setFont (uiFont (20.f, true)); g.setColour (ui::text);
-    g.drawText ("FreeBass", top, Justification::centredLeft);
+    g.drawText ("FreeBass", nameArea.withHeight (26), Justification::centredLeft);
     g.setFont (uiFont (11.f)); g.setColour (ui::dim);
-    g.drawText ("THE ECOSYSTEM  |  v0.1.1  |  model v0", top, Justification::centredRight);
+    g.drawText (String ("THE ECOSYSTEM  |  v") + JucePlugin_VersionString, nameArea.withTrimmedTop (26), Justification::centredLeft);
+    g.setColour (ui::edge); g.fillRect (0, kTop, getWidth(), 1);
 
     for (auto r : { freqPanel, harmPanel, outPanel })
     {
         g.setColour (ui::panel); g.fillRoundedRectangle (r.toFloat(), 6);
     }
     g.setFont (uiFont (11.f, true)); g.setColour (ui::dim);
-    g.drawText ("FREQUENCY", freqPanel.withHeight (24).translated (0, 6), Justification::centred);
-    g.drawText ("ORIGINAL BASS", Rectangle<int> (freqPanel.getX(), freqPanel.getBottom() - 62, freqPanel.getWidth(), 16), Justification::centred);
+    g.drawText ("PROFILE", modeArea.withHeight (14).translated (0, -18), Justification::centredLeft);
+    g.drawText ("FREQUENCY", freq.getBounds().withHeight (14).translated (0, -18), Justification::centredLeft);
+    g.drawText ("ORIGINAL BASS", origArea.withHeight (14).translated (0, -18), Justification::centred);
     g.drawText ("INTENSITY", harmPanel.withHeight (24).translated (0, 6), Justification::centred);
-    g.drawText ("GAIN", outPanel.withHeight (24).translated (0, 6), Justification::centred);
+    g.drawText ("GAIN", Rectangle<int> (gain.getX(), outPanel.getY() + 6, gain.getWidth(), 24), Justification::centred);
 
     g.setFont (uiFont (10.f)); g.setColour (ui::dim);
     g.drawText ("HARMONICS", Rectangle<int> (harmMeter.getX() - 40, harmMeter.getBottom() + 4, harmMeter.getWidth() + 80, 14), Justification::centred);
-    g.drawText ("OUTPUT", Rectangle<int> (outMeter.getX() - 40, outMeter.getBottom() + 4, outMeter.getWidth() + 80, 14), Justification::centred);
 
     // clip LED (click to reset)
     g.setColour (clipShown ? ui::clip : ui::edge);
@@ -183,33 +226,59 @@ void FreeBassEditor::paint (Graphics& g)
     g.drawText ("CLIP", clipArea.translated (-34, 0).withWidth (32), Justification::centredRight);
 }
 
-void FreeBassEditor::resized()
+void FreeBassPanel::resized()
 {
-    auto r = getLocalBounds().withTrimmedTop (40).reduced (12, 0).withTrimmedBottom (12);
-    freqPanel = r.removeFromLeft (220);
-    r.removeFromLeft (10);
-    harmPanel = r.removeFromLeft ((r.getWidth() - 10) / 2);
+    using core396::EcoButton; using core396::PresetBar; using core396::CoreFooter;
+    const int W = getWidth();
+    // row 1: the name (credits), ECO, the 396 logo (POWER); row 2: presets and A/B
+    power.setBounds (W - 16 - 100, 6, 100, 40);
+    ecoButton.setBounds (power.getX() - 10 - EcoButton::kPreferredWidth, 11, EcoButton::kPreferredWidth, EcoButton::kHeight);
+    nameArea = { 16, 6, ecoButton.getX() - 26, 42 };
+    nameSpot.setBounds (nameArea.withWidth (110).withHeight (28));
+    presetBar.setBounds (16, 54, W - 32, PresetBar::kHeight);
+
+    const int footerH = CoreFooter::heightFor (proc.config());
+    auto r = getLocalBounds().withTrimmedTop (kTop + 10).withTrimmedBottom (footerH + 10).reduced (12, 0);
+
+    // the Frequency row: PROFILE (REN WARM HOT) | FREQUENCY | ORIGINAL BASS
+    freqPanel = r.removeFromTop (74);
+    r.removeFromTop (10);
+    auto fr = freqPanel.reduced (12, 0).withTrimmedTop (30).withHeight (30);
+    modeArea = fr.removeFromLeft (156);
+    {
+        auto m = modeArea;
+        const int bw = m.getWidth() / 3;
+        modeRen.setBounds (m.removeFromLeft (bw).reduced (2, 2));
+        modeWarm.setBounds (m.removeFromLeft (bw).reduced (2, 2));
+        modeHot.setBounds (m.reduced (2, 2));
+    }
+    origArea = fr.removeFromRight (104);
+    orig.setBounds (origArea.reduced (0, 2));
+    fr.removeFromLeft (16); fr.removeFromRight (16);
+    freq.setBounds (fr);
+
+    // INTENSITY (fader + HARMONICS) | GAIN (fader + the Core's LEVEL meter)
+    harmPanel = r.removeFromLeft (196);
     r.removeFromLeft (10);
     outPanel = r;
-
-    auto f = freqPanel.reduced (12).withTrimmedTop (22);
-    orig.setBounds (f.removeFromBottom (30).reduced (20, 0));
-    f.removeFromBottom (24);
-    freq.setBounds (f);
-
-    auto layoutSliderMeter = [] (Rectangle<int> panel, Slider& s, Meter& m)
     {
-        auto a = panel.reduced (12).withTrimmedTop (22);
+        auto a = harmPanel.reduced (12).withTrimmedTop (22);
         auto meterCol = a.removeFromRight (40);
-        s.setBounds (a);
-        m.setBounds (meterCol.withTrimmedBottom (40).withTrimmedTop (4).withSizeKeepingCentre (14, meterCol.getHeight() - 44));
-    };
-    layoutSliderMeter (harmPanel, intensity, harmMeter);
-    layoutSliderMeter (outPanel, gain, outMeter);
-    clipArea = Rectangle<int> (outPanel.getRight() - 30, outPanel.getY() + 8, 14, 14);
+        intensity.setBounds (a);
+        harmMeter.setBounds (meterCol.withTrimmedBottom (40).withTrimmedTop (4).withSizeKeepingCentre (22, meterCol.getHeight() - 44));
+    }
+    {
+        auto a = outPanel.reduced (12);
+        auto fader = a.removeFromLeft (86).withTrimmedTop (22);
+        gain.setBounds (fader);
+        a.removeFromLeft (8);
+        levels.setBounds (a.withTrimmedTop (18));
+    }
+    clipArea = Rectangle<int> (outPanel.getRight() - 26, outPanel.getY() + 8, 14, 14);
+    footer.setBounds (0, getHeight() - footerH, W, footerH);
 }
 
-void FreeBassEditor::mouseDown (const MouseEvent& e)
+void FreeBassPanel::mouseDown (const MouseEvent& e)
 {
     if (clipArea.expanded (30, 4).contains (e.getPosition()))
     {
@@ -219,11 +288,10 @@ void FreeBassEditor::mouseDown (const MouseEvent& e)
     }
 }
 
-void FreeBassEditor::timerCallback()
+void FreeBassPanel::timerCallback()
 {
     harmMeter.setLevel (proc.telemetry.harmPeak.exchange (0.f));
     harmMeter.setGr (proc.telemetry.limGrDb.load());
-    outMeter.setLevel (proc.telemetry.outPeak.exchange (0.f));
     const bool c = proc.telemetry.clipped.load();
     if (c != clipShown) { clipShown = c; repaint (clipArea.expanded (40, 4)); }
 }

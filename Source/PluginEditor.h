@@ -1,6 +1,7 @@
+// FreeBass's own panel (the v0.1 look) with the 396 Core parts around it: presets and A/B, ECO, the 396 logo as
+// POWER, the credits (click the name), and the Core footer (MIX, meters, FILTER / OVERSAMPLE / RENDER, DELTA).
+// The window around it is core396::ScalableEditor (resizable).
 #pragma once
-#include <juce_audio_processors/juce_audio_processors.h>
-#include <juce_gui_basics/juce_gui_basics.h>
 #include "PluginProcessor.h"
 
 namespace ui
@@ -14,9 +15,12 @@ namespace ui
     const juce::Colour bass   { 0xff3ec7a5 };   // processed bass / harmonics
     const juce::Colour accent { 0xffe8a33d };   // Freq
     const juce::Colour clip   { 0xffe5484d };
+    // the 396 Core parts (top bar, footer, credits) in the same colours
+    core396::Palette corePalette();
 }
 
-class FreeBassLookAndFeel : public juce::LookAndFeel_V4
+// FreeBass's knobs, faders and buttons; everything else (menus, the Core's controls) as 396 Core draws it
+class FreeBassLookAndFeel : public core396::CoreLookAndFeel
 {
 public:
     FreeBassLookAndFeel();
@@ -27,7 +31,7 @@ public:
 };
 
 // Row of mutually exclusive buttons bound to a choice/bool parameter (index = value).
-class ChoiceButtons : public juce::Component
+class ChoiceButtons : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ChoiceButtons (juce::RangedAudioParameter&, juce::StringArray labels, juce::Colour onColour);
@@ -51,25 +55,36 @@ private:
     int holdTicks = 0;
 };
 
-class FreeBassEditor : public juce::AudioProcessorEditor, private juce::Timer
+class FreeBassPanel : public juce::Component, private juce::Timer
 {
 public:
-    explicit FreeBassEditor (FreeBassProcessor&);
-    ~FreeBassEditor() override;
+    explicit FreeBassPanel (FreeBassProcessor&);
+    ~FreeBassPanel() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+
+    static constexpr int kWidth = 600, kHeight = 624, kTop = 94;
+
 private:
     void timerCallback() override;
 
     FreeBassProcessor& proc;
     FreeBassLookAndFeel lnf;
+    juce::TooltipWindow tips { this, 600 };
+    core396::CreditsHotspot nameSpot;     // click the name or version: credits, info, diagram
+    core396::PresetBar presetBar;
+    core396::EcoButton ecoButton;
+    core396::PowerLogo power;             // the 396 logo = POWER
     juce::Slider freq, intensity, gain;
     juce::AudioProcessorValueTreeState::SliderAttachment freqAtt, intensityAtt, gainAtt;
     ChoiceButtons orig;
-    Meter harmMeter { ui::bass }, outMeter { ui::text };
+    juce::TextButton modeRen { "REN" }, modeWarm { "WARM" }, modeHot { "HOT" };   // harmonic profiles; WARM and HOT come later
+    Meter harmMeter { ui::bass };
+    core396::VerticalLevelMeters levels;   // the Core's metering (PEAK RMS LUFS GR GON OSC), standing next to Gain
+    core396::CoreFooter footer;
     bool clipShown = false;
-    juce::Rectangle<int> freqPanel, harmPanel, outPanel, clipArea;
+    juce::Rectangle<int> nameArea, freqPanel, harmPanel, outPanel, clipArea, modeArea, origArea;
 
-    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FreeBassEditor)
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (FreeBassPanel)
 };
