@@ -1,4 +1,4 @@
-// FreeBass v0.2 local tests (not built on GitHub): cmake -DFREEBASS_BUILD_TESTS=ON, then
+// FreeBass v0.3 local tests (not built on GitHub): cmake -DFREEBASS_BUILD_TESTS=ON, then
 //   FreeBassTests sound <dry.wav> <engine_dir>   plug-in (396 Core, defaults) = run_engine, bit for bit, all 5 null-test settings
 //   FreeBassTests checks                          diagram, state (v0.1 sessions), latency, mono, block sizes
 //   FreeBassTests render                          panel.png, panel_diagram.png, panel_credits.png (in the current folder)
@@ -6,6 +6,7 @@
 #include "../Source/PluginEditor.h"
 #include <cstdio>
 #include <random>
+#include <complex>
 
 static int passes = 0, fails = 0;
 static void check (bool ok, const juce::String& what)
@@ -189,6 +190,71 @@ static void testChecks()
         float pk = 0.f; for (int i = 4800; i < out.getNumSamples(); ++i) pk = juce::jmax (pk, std::abs (out.getSample (0, i)));
         check (pk > 0.01f, "DELTA plays what FreeBass changes (peak " + juce::String (pk, 3) + ")");
     }
+    // ---- v0.3: PROFILE (RENAISSANCE / WARM / HOT)
+    {
+        FreeBassProcessor p;
+        check (juce::roundToInt (getP (p, ID::profile)) == 0, "PROFILE: RENAISSANCE by default");
+    }
+    {   // a v0.2 session (no profile parameter) opens in RENAISSANCE
+        juce::String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<FREEBASS modelVersion=\"v0\">"
+                           "<PARAM id=\"freq\" value=\"100.0\"/><PARAM id=\"intensity\" value=\"3\"/></FREEBASS>";
+        juce::MemoryBlock mb; juce::AudioProcessor::copyXmlToBinary (*juce::parseXML (xml), mb);
+        FreeBassProcessor p; p.setStateInformation (mb.getData(), (int) mb.getSize());
+        check (juce::roundToInt (getP (p, ID::profile)) == 0, "an older session (no PROFILE) opens in RENAISSANCE");
+    }
+    auto runProfile = [] (int prof, float I, const juce::AudioBuffer<float>& in, int switchAt = -1, int to = 0)
+    {
+        FreeBassProcessor p; prepare (p, 96000, 256);
+        setP (p, ID::intensity, I); setP (p, ID::profile, (float) prof);
+        juce::AudioBuffer<float> out (in); juce::MidiBuffer midi;
+        for (int s = 0; s < out.getNumSamples(); s += 256)
+        {
+            if (switchAt >= 0 && s >= switchAt && s < switchAt + 256) setP (p, ID::profile, (float) to);
+            juce::AudioBuffer<float> view (out.getArrayOfWritePointers(), 2, s, juce::jmin (256, out.getNumSamples() - s));
+            p.processBlock (view, midi);
+        }
+        return out;
+    };
+    {
+        auto in = noiseBass (96000, 96000 * 2, 2, 11);
+        auto ren = runProfile (0, 6.f, in), warm = runProfile (1, 6.f, in), hot = runProfile (2, 6.f, in);
+        double dw = 0, dh = 0, e = 0;
+        for (int i = 0; i < in.getNumSamples(); ++i)
+        {
+            const double r = ren.getSample (0, i);
+            dw += std::pow (warm.getSample (0, i) - r, 2); dh += std::pow (hot.getSample (0, i) - r, 2); e += r * r;
+        }
+        check (dw / e > 1e-4, "WARM sounds different from RENAISSANCE (difference " + juce::String (10 * std::log10 (dw / e), 1) + " dB)");
+        check (dh == 0.0, "HOT (not built yet) plays exactly RENAISSANCE");
+        // level: WARM within 1.5 dB of RENAISSANCE on the same input
+        double ew = 0; for (int i = 0; i < in.getNumSamples(); ++i) ew += std::pow (warm.getSample (0, i), 2);
+        const double ldb = 10 * std::log10 (ew / e);
+        check (std::abs (ldb) < 1.5, "WARM level-matched to RENAISSANCE (" + juce::String (ldb, 2) + " dB)");
+    }
+    {   // switching profiles while playing: no jump
+        juce::AudioBuffer<float> in (2, 96000);
+        for (int i = 0; i < 96000; ++i) { const float v = 0.5f * (float) std::sin (2 * juce::MathConstants<double>::pi * 50.0 * i / 96000); in.setSample (0, i, v); in.setSample (1, i, v); }
+        auto steady = runProfile (0, 12.f, in), sw = runProfile (0, 12.f, in, 48000, 1);
+        float jump = 0.f, ref = 0.f;
+        for (int i = 40000; i < 60000; ++i) { jump = juce::jmax (jump, std::abs (sw.getSample (0, i) - sw.getSample (0, i - 1)));
+                                              ref = juce::jmax (ref, std::abs (steady.getSample (0, i) - steady.getSample (0, i - 1))); }
+        check (jump < 1.5f * ref + 1e-3f, "REN > WARM while playing: no click (largest step " + juce::String (jump, 4) + ", steady " + juce::String (ref, 4) + ")");
+    }
+    {   // WARM pushed hard: finite, inside 0 dBFS, not louder than RENAISSANCE
+        juce::AudioBuffer<float> in (2, 96000);
+        for (int i = 0; i < 96000; ++i) { const float v = (float) std::sin (2 * juce::MathConstants<double>::pi * 40.0 * i / 96000); in.setSample (0, i, v); in.setSample (1, i, v); }
+        auto ren = runProfile (0, 24.f, in), warm = runProfile (1, 24.f, in);
+        bool fin = true; double er = 0, ew = 0; float pk = 0.f;
+        std::complex<double> fr = 0, fw = 0;
+        for (int i = 48000; i < 96000; ++i) { const float w = warm.getSample (0, i); fin = fin && std::isfinite (w); pk = juce::jmax (pk, std::abs (w));
+                                              ew += (double) w * w; er += std::pow ((double) ren.getSample (0, i), 2);
+                                              const auto ph = std::polar (1.0, -2 * juce::MathConstants<double>::pi * 40.0 * i / 96000);
+                                              fr += (double) ren.getSample (0, i) * ph; fw += (double) w * ph; }
+        check (fin && pk <= 1.0f, "WARM at Intensity +24, 0 dBFS 40 Hz: finite, inside 0 dBFS (peak " + juce::String (pk, 3) + ")");
+        const double fd = 20 * std::log10 (std::abs (fw) / std::abs (fr));
+        check (fd < 0.5, "... its 40 Hz is not louder than RENAISSANCE's (" + juce::String (fd, 2) + " dB; all of it with the harmonics "
+                         + juce::String (10 * std::log10 (ew / er), 2) + " dB)");
+    }
 }
 
 // ------------------------------------------------------------------------------------------ render
@@ -208,6 +274,10 @@ static void render()
     ed->setVisible (true);
     for (int k = 0; k < 40; ++k) { run (p, noiseBass (96000, 4800, 2, (unsigned) k), 512); juce::MessageManager::getInstance()->runDispatchLoopUntil (30); }
     writePng (ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f), "panel.png");
+    setP (p, ID::profile, 1.f);                                   // v0.3: WARM
+    for (int k = 0; k < 20; ++k) { run (p, noiseBass (96000, 4800, 2, (unsigned) k), 512); juce::MessageManager::getInstance()->runDispatchLoopUntil (30); }
+    writePng (ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f), "panel_warm.png");
+    setP (p, ID::profile, 0.f);
     const std::pair<int, const char*> modes[] = { { 3, "panel_gr.png" }, { 4, "panel_gon.png" }, { 5, "panel_osc.png" }, { 2, "panel_lufs.png" } };
     for (auto [m, name] : modes)
     {

@@ -67,6 +67,7 @@ public:
     static constexpr int kWidth = 600, kHeight = 624, kTop = 94;
 
 private:
+    void showProfile();
     void timerCallback() override;
 
     FreeBassProcessor& proc;

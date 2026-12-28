@@ -180,12 +180,21 @@ FreeBassPanel::FreeBassPanel (FreeBassProcessor& p)
         b->setClickingTogglesState (false);
         addAndMakeVisible (*b);
     }
-    modeRen.setToggleState (true, dontSendNotification);
     modeRen.setTooltip ("RENAISSANCE: the R Bass harmonics (model v0.2, locked)");
-    modeWarm.setTooltip ("WARM: transformer-style, thick and round. Coming in the next version");
+    modeWarm.setTooltip ("WARM: the IRON transformer from Phatt-Y in place of R Bass's harmonic shaper. Thick and round, "
+                         "saturates most on the lowest notes; Intensity drives the iron harder too");
     modeHot.setTooltip ("HOT: Screamer-style growl with a mid push. Coming in the next version");
-    modeWarm.setEnabled (false);
     modeHot.setEnabled (false);
+    auto pick = [this] (int v)
+    {
+        auto& prm = proc.param (ID::profile);
+        prm.beginChangeGesture();
+        prm.setValueNotifyingHost (prm.convertTo0to1 ((float) v));
+        prm.endChangeGesture();
+    };
+    modeRen.onClick  = [pick] { pick (0); };
+    modeWarm.onClick = [pick] { pick (1); };
+    showProfile();
     nameSpot.linkLogo (power);
     nameSpot.setTooltip ("FreeBass: credits, information and the block diagram");
 
@@ -288,8 +297,17 @@ void FreeBassPanel::mouseDown (const MouseEvent& e)
     }
 }
 
+void FreeBassPanel::showProfile()
+{
+    const int p = juce::roundToInt (proc.profileParam->load());
+    modeRen.setToggleState (p != 1, juce::dontSendNotification);       // HOT (not built yet) plays RENAISSANCE
+    modeWarm.setToggleState (p == 1, juce::dontSendNotification);
+    modeHot.setToggleState (false, juce::dontSendNotification);
+}
+
 void FreeBassPanel::timerCallback()
 {
+    showProfile();
     harmMeter.setLevel (proc.telemetry.harmPeak.exchange (0.f));
     harmMeter.setGr (proc.telemetry.limGrDb.load());
     const bool c = proc.telemetry.clipped.load();

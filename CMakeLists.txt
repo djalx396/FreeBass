@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 # Must be set before project().
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum macOS")
 
-project(FreeBass VERSION 0.2.0)
+project(FreeBass VERSION 0.3.0)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -73,7 +73,7 @@ if(FREEBASS_BUILD_TESTS)
     juce_add_console_app(FreeBassTests PRODUCT_NAME "FreeBassTests")
     target_sources(FreeBassTests PRIVATE tests/plugin_tests.cpp Source/PluginProcessor.cpp Source/PluginEditor.cpp)
     target_compile_definitions(FreeBassTests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="FreeBass"
-        JucePlugin_VersionString="0.2.0" JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1 FREEBASS_NO_PLUGIN_ENTRY=1)
+        JucePlugin_VersionString="0.3.0" JucePlugin_Build_Standalone=0 JUCE_MODAL_LOOPS_PERMITTED=1 FREEBASS_NO_PLUGIN_ENTRY=1)
     target_link_libraries(FreeBassTests PRIVATE core396 juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
         juce::juce_recommended_config_flags)
     freebass_add_presets(FreeBassTests "${CMAKE_CURRENT_SOURCE_DIR}/Presets")

@@ -1,5 +1,27 @@
 # FreeBass changelog
 
+## 0.3.0 (2026-12-29): WARM profile
+- **PROFILE parameter** (new, ID `profile`): Renaissance (default), Warm, Hot. All three are in the list now so
+  automation keeps its meaning when HOT arrives; until then HOT plays RENAISSANCE and its button stays greyed.
+  Older sessions and presets (no PROFILE) open in RENAISSANCE.
+- **RENAISSANCE unchanged:** bit for bit the locked v0.2 model.
+- **WARM:** R Bass's harmonic shaper swapped for the IRON transformer from Phatt-Y v0.3 (fitted to the Nebula
+  Fa-Tzu program's hardware TRANNY). Everything else is R Bass: crossover, upward compressor, fundamental branch,
+  limiter, Original Bass, Gain.
+  - IRON's Hz values as multiples of Freq, anchored at 80 Hz (flux low-pass 0.59 x Freq): it saturates most on the
+    lowest notes, H2 + H3, clean at low level. Harmonics high-passed at 1.3 x Freq (R Bass: 1.81, so WARM sits
+    lower and thicker) and rounded off at 2.8 x Freq (Butterworth, no resonant edge).
+  - The fix: IRON was only measured up to about |flux| 0.75; past that its polynomial kept growing (in Phatt-Y it
+    made the bass louder). Now the flux bends over softly above 0.75 (max 0.95) and the flux the core can't carry
+    is taken away from the fundamental, so the lows compress; the odd terms' own part at the fundamental is taken
+    out too (it made low notes louder). Below the knee IRON is as fitted.
+  - Intensity works as in RENAISSANCE (level of the processed bass) and also drives the iron: +6 dB into it at
+    Intensity +24, -6 dB at -24.
+  - Level-matched: total level within 0.8 dB of RENAISSANCE and the harmonic band within 0.4 dB at Freq 60-90 on
+    four songs (up to +2.3 dB at Freq 180-256 on one).
+  - Switching profiles while playing crossfades in 20 ms.
+- Factory presets: Warm 808 (F60 I+6 G-3), Warm Body (F80 I+3 G-2, Original Bass In).
+
 ## 0.2.0 (2026-12-27)
 - **Sound locked: model v0.2 (RENAISSANCE).** Refit on the R Bass captures plus 96 kHz renders of real music
   (a held-out song is 2 to 4 dB closer to R Bass at every null-test setting). New cubic term in the upward

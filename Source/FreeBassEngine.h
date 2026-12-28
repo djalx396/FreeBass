@@ -37,6 +37,32 @@ namespace model
     static constexpr double limCeilDb = -3.0910400169401395, limReleaseMs = 46.98533372918297;
 }
 
+// ---- WARM (v0.3): the harmonic shaper replaced by Phatt-Y's IRON core ----------------------
+// IRON (Phatt-Y v0.3, fitted to the Nebula Fa-Tzu program's hardware TRANNY): flux = one-pole low-pass of the drive
+// (so it saturates most on the lowest notes), even products a2 u^2 + a4 u^4 through a low-pass, odd a3 u^3 + a5 u^5.
+// Its Hz values sit here as multiples of Freq, anchored at FreeBass's default Freq 80 Hz (47.16 Hz / 80 = 0.5895).
+// The fix (new): IRON's polynomial was only measured up to about |u| 0.75 (0 dBFS into the Nebula transformer); past
+// that it grew without limit and made the bass LOUDER. Now the flux bends over softly above kneeU (unchanged below it),
+// so the harmonics stop growing, and the flux that can't get through the core is taken away from the output, which
+// compresses the lows the way a saturated transformer does.
+namespace warm
+{
+    static constexpr double preRatio  = 47.16363 / 80.0;     // flux low-pass
+    static constexpr double a2 = 0.19999, a3 = 1.2002, a4 = 0.73773, a5 = 1.62985;
+    static constexpr double postRatio = 3.0;                 // even products low-pass (Q 0.7071): H2 of the whole band passes
+    static constexpr double dcRatio   = 5.0 / 80.0;          // even products DC blocker
+    static constexpr double us        = 1.67134;             // IRON's own flux bound
+    static constexpr double kneeU     = 0.75;                // the fix: flux bends over above this ...
+    static constexpr double kneeW     = 0.20;                // ... towards kneeU + kneeW
+    static constexpr double hpRatio   = 1.3;                 // harmonics high-pass (Butterworth LP2): lower than R Bass's 1.81, thicker
+    static constexpr double topRatio  = 2.8;                 // rounded top: Butterworth LP2 in place of R Bass's resonant n3
+    static constexpr double envAttackMs = 0.5;               // the odd terms' own fundamental is taken out (it made the lows louder):
+    static constexpr double envReleasePeriods = 1.5;         //   peak follower of the flux, release 1.5 periods of Freq
+    static constexpr double driveDb   = 0.0;                 // drive into the iron at Intensity 0
+    static constexpr double driveIntensity = 0.25;           // + this x Intensity (dB): Intensity +24 = +6 dB into the iron
+    static constexpr double gain      = 1.0;                 // level match to RENAISSANCE (set from the music tests)
+}
+
 // ---- building blocks -----------------------------------------------------------------
 inline double prewarp (double hz, double fs) { return std::tan (kPi * std::min (hz, 0.45 * fs) / fs); }
 
@@ -88,6 +114,7 @@ struct Settings
     double intensityDb = 0.0;  // -24 .. +24
     double gainDb = 0.0;       // -30 .. 0
     bool   origIn = false;
+    int    profile = 0;        // 0 RENAISSANCE, 1 WARM (2 HOT: not built yet, plays RENAISSANCE)
 };
 
 // ---- the engine ----------------------------------------------------------------------------
@@ -114,6 +141,7 @@ public:
     {
         for (int c = 0; c < kMaxCh; ++c) { hp[c].reset(); lp[c].reset(); }
         inLp.reset(); c1.reset(); c2.reset(); c3.reset(); c4.reset(); n1.reset(); n2.reset(); n3.reset();
+        wPre.reset(); wDc.reset(); wPost.reset(); wN1.reset(); wTop.reset(); envU = 0;
         env = 0; limG = 1;
     }
 
@@ -125,7 +153,9 @@ public:
         ch = std::clamp (ch, 1, kMaxCh);
         const double targetF = std::clamp (s.freqHz, 20.0, 400.0);
         const double tInt = std::pow (10.0, s.intensityDb / 20.0), tOut = std::pow (10.0, s.gainDb / 20.0);
-        if (! primed) { curF = targetF; curInt = tInt; curOut = tOut; setCoefficients (curF); primed = true; }
+        const double tWarm = s.profile == 1 ? 1.0 : 0.0;
+        const double tDrive = std::pow (10.0, (warm::driveDb + warm::driveIntensity * s.intensityDb) / 20.0);
+        if (! primed) { curF = targetF; curInt = tInt; curOut = tOut; curWarm = tWarm; curDrive = tDrive; setCoefficients (curF); primed = true; }
 
         float harm = 0.f, outPk = 0.f; bool clip = false;
         for (int i = 0; i < n; ++i)
@@ -142,6 +172,8 @@ public:
             }
             curInt += aGain * (tInt - curInt);
             curOut += aGain * (tOut - curOut);
+            curDrive += aGain * (tDrive - curDrive);
+            if (curWarm != tWarm) { curWarm += aGain * (tWarm - curWarm); if (std::abs (curWarm - tWarm) < 1e-6) curWarm = tWarm; }
 
             // generator input: mono sum
             double m = 0;
@@ -183,14 +215,39 @@ public:
         const double l = std::max (std::log10 (env + 1e-6), model::l0);
         const double c = u * std::pow (10.0, model::a1 * l + model::a2 * l * l + model::a3 * l * l * l);
 
-        // fundamental branch
-        double yc = c2.hp (c1.hp (c));
+        // WARM's iron runs all the time (so switching profiles is smooth); curWarm mixes it in
+        double ex = 0;
+        const double yw = ironBranch (c, ex);
+        if (curWarm <= 0.0) ex = 0.0;                               // RENAISSANCE: exactly the locked v0.2 model
+        // fundamental branch (WARM: without the flux a saturated core can't pass, so the lows compress)
+        double yc = c2.hp (c1.hp (c - curWarm * ex));
         yc = c4.lp (c3.hp (yc));
         // harmonic branch
         const double ac = std::abs (c);
         const double v = model::k1 * c * c + model::k2 * c * ac + model::k3 * ac * ac * ac + model::k4 * c * c * c;
         const double yn = n3.lp (n2.lp (n1.hp (v)));
-        return model::cGain * yc + yn;
+        if (curWarm <= 0.0) return model::cGain * yc + yn;
+        return model::cGain * yc + (1.0 - curWarm) * yn + curWarm * yw;
+    }
+
+    // WARM: IRON on the compressed bass. Returns the harmonics; ex = the flux the core can't carry (to take away).
+    double ironBranch (double c, double& ex)
+    {
+        const double d = curDrive;
+        double u = wPre.lp (c * d);
+        u = u / std::sqrt (1.0 + (u * u) / (warm::us * warm::us));
+        const double au = std::abs (u);
+        double sf = u;
+        if (au > warm::kneeU)
+            sf = std::copysign (warm::kneeU + warm::kneeW * std::tanh ((au - warm::kneeU) / warm::kneeW), u);
+        ex = (u - sf) / d;
+        const double s2 = sf * sf, as = std::abs (sf);
+        envU += (as > envU ? aEnvA : aEnvR) * (as - envU);
+        const double A2 = envU * envU;
+        const double ev = wPost.lp (wDc.hp (s2 * (warm::a2 + warm::a4 * s2)));
+        // odd terms minus their part at the fundamental (for a sine of amplitude A: 3/4 a3 A^2 + 5/8 a5 A^4)
+        const double od = sf * (s2 * (warm::a3 + warm::a5 * s2) - A2 * (0.75 * warm::a3 + 0.625 * warm::a5 * A2));
+        return warm::gain * wTop.lp (wN1.hp ((ev + od) / d));
     }
 
 private:
@@ -217,13 +274,21 @@ private:
         n1.set (prewarp (model::n1w * F, fs), model::n1q);
         n2.set (prewarp (model::n2w * F, fs), model::n2q);
         n3.set (prewarp (model::n3w * F, fs), model::n3q);
+        wPre.setG (prewarp (warm::preRatio * F, fs));
+        wDc.setG (prewarp (warm::dcRatio * F, fs));
+        wPost.set (prewarp (warm::postRatio * F, fs), 0.7071067811865476);
+        wN1.set (prewarp (warm::hpRatio * F, fs), 0.7071067811865476);
+        aEnvA = 1.0 - std::exp (-1.0 / (warm::envAttackMs * 1e-3 * fs));
+        aEnvR = 1.0 - std::exp (-F / (warm::envReleasePeriods * fs));
+        wTop.set (prewarp (warm::topRatio * F, fs), 0.7071067811865476);
     }
 
     double fs = 48000, aAtt = 0, aRel = 0, aLim = 0, aSmooth = 0, aGain = 0, ceil = 0.7079;
-    double curF = 80, curInt = 1, curOut = 1, env = 0, limG = 1;
+    double curF = 80, curInt = 1, curOut = 1, env = 0, limG = 1, curWarm = 0, curDrive = 1, envU = 0, aEnvA = 0, aEnvR = 0;
     int cnt = 0; bool primed = false;
     Butter3 hp[kMaxCh], lp[kMaxCh], inLp;
     Svf c1, c2, c4, n1, n2, n3;
     OnePole c3;
+    OnePole wPre, wDc; Svf wPost, wN1, wTop;           // WARM
 };
 } // namespace freebass

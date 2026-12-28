@@ -2,7 +2,7 @@
 
 A structured model of Waves Renaissance Bass, built from captures of the real plug-in. Part of **The Ecosystem**.
 
-Version 0.2 (model v0.2, the locked RENAISSANCE sound), on **396 Core 0.8.3** (`modules/core396`): presets and A/B, ECO, the 396 logo as POWER, credits and block diagram (click the name), the Core footer (MIX, meters, FILTER, oversampling, DELTA), resizable window. JUCE 8.0.4, VST3 + AU, universal macOS 10.15+ build (Apple Silicon + Intel) through GitHub Actions. Latency: the Ecosystem's fixed 64 samples (128 at 96 kHz). Mono or stereo. What changed: `CHANGELOG.md`.
+Version 0.3: PROFILE RENAISSANCE (model v0.2, the locked R Bass sound) and WARM (Phatt-Y's IRON transformer as the harmonic generator); HOT comes next. On **396 Core 0.8.3** (`modules/core396`): presets and A/B, ECO, the 396 logo as POWER, credits and block diagram (click the name), the Core footer (MIX, meters, FILTER, oversampling, DELTA), resizable window. JUCE 8.0.4, VST3 + AU, universal macOS 10.15+ build (Apple Silicon + Intel) through GitHub Actions. Latency: the Ecosystem's fixed 64 samples (128 at 96 kHz). Mono or stereo. What changed: `CHANGELOG.md`.
 
 ## Controls
 | Control | Range | What it does |
@@ -10,6 +10,7 @@ Version 0.2 (model v0.2, the locked RENAISSANCE sound), on **396 Core 0.8.3** (`
 | Frequency | 32–256 Hz (1 Hz steps), default 80 | Crossover point. Bass below it feeds the harmonic generator. |
 | Intensity | −24…+24 dB, default 0 | Level of the processed bass (harmonics + reshaped fundamental). |
 | Gain | −30…0 dB, default 0 | Output level, before the final clip. |
+| Profile | REN / WARM / HOT, default REN | The harmonic generator. REN = R Bass. WARM = an iron transformer (thick, round, most on the lowest notes; Intensity also drives it). HOT: not built yet (plays REN). |
 | Original Bass | Out / In, default Out | Out removes the original bass below Frequency; In keeps it. |
 
 Meters: HARMONICS shows the processed bass (with the path limiter's gain reduction as an orange strip at the top), OUTPUT shows the plug-in output. The CLIP light latches; click it to reset.

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Preset396 plugin="FreeBass" format="1" name="Warm Body" category="Warm">
+  <Param id="freq" value="80"/>
+  <Param id="intensity" value="3"/>
+  <Param id="gain" value="-2"/>
+  <Param id="orig" value="1"/>
+  <Param id="profile" value="1"/>
+</Preset396>

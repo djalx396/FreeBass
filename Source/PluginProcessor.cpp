@@ -24,7 +24,7 @@ core396::Config FreeBassProcessor::makeConfig()
 
     using B = core396::Config::DiagramBlock;
     c.diagram = { { {}, {}, B::filter },
-                  { "BASS GEN", "upward comp + harmonics", B::module, {} },
+                  { "BASS GEN", "upward comp + harmonics (REN / WARM)", B::module, {} },
                   { "LIMITER", "-3 dBFS, generated bass", B::module, {} },
                   { "ORIG BASS", "original lows below Freq", B::module, ID::orig },
                   { "GAIN", "out gain + 0 dBFS clip", B::module, {} },
@@ -33,8 +33,10 @@ core396::Config FreeBassProcessor::makeConfig()
     c.about.tagline = "Psychoacoustic bass enhancer, modelled on Waves Renaissance Bass";
     c.about.notes = "Model v0.2: a structured model of R Bass (crossover at Freq, an upward compressor, a fundamental "
                     "and a harmonic branch scaled to Freq, a -3 dBFS limiter on the generated bass, the output clip), "
-                    "fitted on R Bass captures and on real music rendered at 96 kHz. Part of the Ecosystem; pairs with "
-                    "Free Rider.";
+                    "fitted on R Bass captures and on real music rendered at 96 kHz. PROFILE: RENAISSANCE = that model, "
+                    "locked. WARM (v0.3) = the harmonic shaper swapped for the IRON transformer from Phatt-Y: thick, "
+                    "round, saturating most on the lowest notes; Intensity also drives the iron. HOT comes next. "
+                    "Part of the Ecosystem; pairs with Free Rider.";
    #if CORE396_FACTORY_PRESETS
     c.factoryPresets = core396::factoryPresetsFromBinaryData (FactoryPresets::namedResourceList, FactoryPresets::namedResourceListSize,
                                                               FactoryPresets::getNamedResource);
@@ -59,6 +61,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout FreeBassProcessor::createLay
     l.add (std::make_unique<APF> (juce::ParameterID { ID::gain, 1 },      "Out Gain",  juce::NormalisableRange<float> (-30.f, 0.f, 0.1f), 0.f, dbAttr));
     l.add (std::make_unique<APB> (juce::ParameterID { ID::orig, 1 },      "Original Bass", false,
                                   juce::AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool v, int) { return v ? juce::String ("In") : juce::String ("Out"); })));
+    // v0.3: all three profiles are in the list from the start, so automation and sessions keep their meaning when
+    // HOT arrives (until then HOT plays RENAISSANCE)
+    l.add (std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { ID::profile, 1 }, "Profile",
+                                                         juce::StringArray { "Renaissance", "Warm", "Hot" }, 0));
     return l;
 }
 
@@ -69,6 +75,7 @@ FreeBassProcessor::FreeBassProcessor() : CoreProcessor (makeConfig(), createLayo
     intensityParam = apvts.getRawParameterValue (ID::intensity);
     gainParam      = apvts.getRawParameterValue (ID::gain);
     origParam      = apvts.getRawParameterValue (ID::orig);
+    profileParam   = apvts.getRawParameterValue (ID::profile);
 }
 
 juce::AudioProcessorEditor* FreeBassProcessor::createEditor()
@@ -88,6 +95,7 @@ void FreeBassCoreEngine::update()
     settings.intensityDb = proc.intensityParam->load();
     settings.gainDb      = proc.gainParam->load();
     settings.origIn      = proc.origParam->load() > 0.5f;
+    settings.profile     = juce::roundToInt (proc.profileParam->load());
 }
 
 void FreeBassCoreEngine::process (double* const* ch, int nc, int n, core396::StageFilters& f)

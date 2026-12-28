@@ -7,6 +7,7 @@ namespace ID
 {
     // the same IDs as v0.1, so v0.1 sessions open with their settings
     static const juce::String freq { "freq" }, intensity { "intensity" }, gain { "gain" }, orig { "orig" };
+    static const juce::String profile { "profile" };            // v0.3: harmonic profile (Renaissance, Warm, Hot)
 }
 
 class FreeBassProcessor;
@@ -41,6 +42,7 @@ public:
     std::atomic<float>* intensityParam = nullptr;
     std::atomic<float>* gainParam = nullptr;
     std::atomic<float>* origParam = nullptr;
+    std::atomic<float>* profileParam = nullptr;
     freebass::Telemetry telemetry;            // HARMONICS meter and the CLIP light
 
 private:
