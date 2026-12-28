@@ -75,8 +75,11 @@ jobs:
           cp -R "build/FreeBass_artefacts/Release/VST3/FreeBass.vst3" dist/
           cp -R "build/FreeBass_artefacts/Release/AU/FreeBass.component" dist/
           cd dist && zip -qry ../FreeBass-macOS.zip .
+          # the version comes from CMakeLists.txt, so the download is always named after what it holds
+          ver="$(sed -nE 's/^project\(FreeBass VERSION ([0-9.]+).*/\1/p' ../CMakeLists.txt)"
+          echo "FB_VERSION=$ver" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeBass-v0.1.1-macOS-10.15
+          name: FreeBass-v${{ env.FB_VERSION }}-macOS-10.15
           path: FreeBass-macOS.zip
